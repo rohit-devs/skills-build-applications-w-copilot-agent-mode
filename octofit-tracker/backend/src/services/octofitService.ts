@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import { Activity, Team, User, Workout } from '../models/index.js';
 
 function isRecord(input: unknown): input is Record<string, unknown> {
@@ -94,7 +95,21 @@ export async function createTeam(input: unknown) {
 }
 
 export async function getLeaderboard() {
-  return [];
+  const [teams, activityTotals] = await Promise.all([
+    Team.find().select('_id name').lean(),
+    Activity.aggregate<{ _id: Types.ObjectId; totalPoints: number }>([
+      { $group: { _id: '$team', totalPoints: { $sum: '$points' } } },
+    ]),
+  ]);
+  const pointsByTeam = new Map(activityTotals.map(({ _id, totalPoints }) => [_id.toString(), totalPoints]));
+
+  return teams
+    .map(({ _id, name }) => ({
+      teamName: name,
+      totalPoints: pointsByTeam.get(_id.toString()) ?? 0,
+    }))
+    .sort((a, b) => b.totalPoints - a.totalPoints || a.teamName.localeCompare(b.teamName))
+    .map((team, index) => ({ ...team, rank: index + 1 }));
 }
 
 export async function suggestWorkouts(_userEmail: string) {
