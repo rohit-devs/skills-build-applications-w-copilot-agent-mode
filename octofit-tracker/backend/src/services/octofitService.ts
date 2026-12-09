@@ -112,8 +112,33 @@ export async function getLeaderboard() {
     .map((team, index) => ({ ...team, rank: index + 1 }));
 }
 
-export async function suggestWorkouts(_userEmail: string) {
-  return Workout.find().limit(1).lean();
+export async function suggestWorkouts(userEmail: string) {
+  if (typeof userEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
+    throw serviceError(400, 'A valid user email is required');
+  }
+
+  const user = await User.findOne({ email: userEmail }).lean();
+  if (!user) {
+    throw serviceError(404, 'User not found');
+  }
+
+  const recentActivity = await Activity.findOne({ user: user._id }).sort({ occurredAt: -1 }).lean();
+  const activityFocus = recentActivity
+    ? ({ walk: 'endurance', run: 'endurance', cycle: 'endurance', strength: 'strength' } as const)[recentActivity.type]
+    : undefined;
+  let focus = activityFocus ?? user.fitnessGoal;
+  let reason = recentActivity && activityFocus
+    ? `Recommended based on your recent ${recentActivity.type} activity.`
+    : `Recommended to support your ${user.fitnessGoal} fitness goal.`;
+  let workouts = await Workout.find({ focus }).lean();
+
+  if (workouts.length === 0 && focus !== user.fitnessGoal) {
+    focus = user.fitnessGoal;
+    reason = `Recommended to support your ${user.fitnessGoal} fitness goal.`;
+    workouts = await Workout.find({ focus }).lean();
+  }
+
+  return workouts.map((workout) => ({ ...workout, reason }));
 }
 
 export { User };
