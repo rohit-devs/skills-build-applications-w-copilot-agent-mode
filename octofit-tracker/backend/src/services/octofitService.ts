@@ -1,19 +1,96 @@
 import { Activity, Team, User, Workout } from '../models/index.js';
 
+function isRecord(input: unknown): input is Record<string, unknown> {
+  return typeof input === 'object' && input !== null && !Array.isArray(input);
+}
+
+function serviceError(status: number, message: string) {
+  return Object.assign(new Error(message), { status });
+}
+
 export async function listActivities() {
   return Activity.find().lean();
 }
 
-export async function createActivity(_input: unknown) {
-  throw Object.assign(new Error('Activity validation is not implemented yet'), { status: 501 });
+export async function createActivity(input: unknown) {
+  if (!isRecord(input)) {
+    throw serviceError(400, 'Activity body must be an object');
+  }
+
+  const { userId, teamId, type, minutes } = input;
+  const objectIdPattern = /^[\da-f]{24}$/i;
+  if (
+    typeof userId !== 'string'
+    || !objectIdPattern.test(userId)
+    || typeof teamId !== 'string'
+    || !objectIdPattern.test(teamId)
+  ) {
+    throw serviceError(400, 'userId and teamId must be valid object IDs');
+  }
+
+  if (typeof type !== 'string' || !['walk', 'run', 'cycle', 'strength'].includes(type)) {
+    throw serviceError(400, 'Activity type is invalid');
+  }
+
+  if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0) {
+    throw serviceError(400, 'minutes must be a positive number');
+  }
+
+  const [user, team] = await Promise.all([
+    User.exists({ _id: userId }),
+    Team.exists({ _id: teamId }),
+  ]);
+  if (!user || !team) {
+    throw serviceError(404, 'The specified user or team was not found');
+  }
+
+  return Activity.create({
+    user: userId,
+    team: teamId,
+    type,
+    minutes,
+    points: minutes,
+    occurredAt: new Date(),
+  });
 }
 
 export async function listTeams() {
   return Team.find().lean();
 }
 
-export async function createTeam(_input: unknown) {
-  throw Object.assign(new Error('Team validation is not implemented yet'), { status: 501 });
+export async function createTeam(input: unknown) {
+  if (!isRecord(input)) {
+    throw serviceError(400, 'Team body must be an object');
+  }
+
+  const { name, mascot } = input;
+  if (typeof name !== 'string' || name.trim().length === 0) {
+    throw serviceError(400, 'Team name is required');
+  }
+  if (typeof mascot !== 'string' || mascot.trim().length === 0) {
+    throw serviceError(400, 'Team mascot is required');
+  }
+
+  const rawMembers = input.members === undefined ? [] : input.members;
+  if (!Array.isArray(rawMembers)) {
+    throw serviceError(400, 'Team members must be an array of user IDs');
+  }
+
+  const objectIdPattern = /^[\da-f]{24}$/i;
+  const memberIds: string[] = [];
+  for (const memberId of rawMembers) {
+    if (typeof memberId !== 'string' || !objectIdPattern.test(memberId)) {
+      throw serviceError(400, 'Each team member must have a valid user ID');
+    }
+    memberIds.push(memberId);
+  }
+
+  const existingMembers = await Promise.all(memberIds.map((memberId) => User.exists({ _id: memberId })));
+  if (existingMembers.some((member) => !member)) {
+    throw serviceError(400, 'Each team member must reference an existing user');
+  }
+
+  return Team.create({ name, mascot, members: memberIds });
 }
 
 export async function getLeaderboard() {
